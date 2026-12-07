@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+#ddev-generated
+## Description: Run Claude Code in the web container, tracked by Herdr when available
+## Usage: claude [args]
+## Example: ddev claude\nddev claude --continue
+
+# This host command shadows ddev-claude-code's web `claude` command: DDEV loads
+# project host commands before web commands, and the first command with a name
+# wins. Running on the host gives access to the Herdr pane's environment, which
+# the container never sees.
+#
+# Herdr recognizes agents by the pane's foreground process, which is `ddev`
+# here, so the pane is claimed explicitly. Once a state is reported, Herdr stops
+# screen detection for that pane, so a watcher feeds Herdr's own Claude screen
+# rules back as the reported state until `ddev claude` exits.
+
+source=ddev-claude-herdr
+
+claude_running() {
+  herdr pane process-info --pane "$1" 2>/dev/null | grep -q 'ddev","claude"'
+}
+
+watch_pane() {
+  local pane=$1 last=unknown seen=0 ticks=0 state
+  while sleep 0.5; do
+    if claude_running "$pane"; then
+      seen=1
+    elif [ "$seen" = 1 ] || [ "$ticks" -ge 20 ]; then
+      break
+    else
+      ticks=$((ticks + 1))
+      continue
+    fi
+
+    state=$(herdr agent explain "$pane" --format text 2>/dev/null | sed -n 's/^state: //p')
+    case "$state" in
+      idle | working | blocked) ;;
+      *) continue ;;
+    esac
+    [ "$state" = "$last" ] && continue
+    herdr pane report-agent "$pane" --source "$source" --agent claude --state "$state" && last=$state
+  done
+  herdr pane release-agent "$pane" --source "$source" --agent claude
+}
+
+if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ] && command -v herdr >/dev/null 2>&1; then
+  herdr pane report-agent "$HERDR_PANE_ID" --source "$source" --agent claude --state unknown >/dev/null 2>&1
+  # Detached so it outlives this script and releases the pane even after Ctrl+C.
+  (watch_pane "$HERDR_PANE_ID" >/dev/null 2>&1 &)
+fi
+
+exec ddev exec -- /mnt/ddev_config/commands/web/claude "$@"

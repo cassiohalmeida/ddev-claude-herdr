@@ -1,0 +1,9 @@
+name: claude-herdr
+
+project_files:
+  - commands/host/claude
+
+dependencies:
+  - FreelyGive/ddev-claude-code
+
+ddev_version_constraint: '>= v1.24.0'
